@@ -570,3 +570,61 @@ async def admin_broadcast_send(message: Message, state: FSMContext, bot: Bot):
         reply_markup=main_menu(lang, message.from_user.id)
     )
     await state.clear()
+
+# handlers.py faylining oxiriga quyidagini qo'shing yoki o'rnating:
+
+@router.message(OrderStates.waiting_address)
+async def order_address(message: Message, state: FSMContext, bot: Bot):
+    data = await state.get_data()
+    lang = data.get("lang", "uz")
+
+    if message.text in [t("btn_cancel", l) for l in ("uz", "en", "ru")]:
+        await state.clear()
+        await send_main_menu(message, lang)
+        return
+
+    cust_name = data["cust_name"]
+    phone = data["phone"]
+    address = message.text
+    laptop_id = data["laptop_id"]
+
+    laptop = await db.get_laptop_by_id(laptop_id)
+    laptop_name = laptop["name"] if laptop else "?"
+    laptop_price = laptop["price"] if laptop and laptop["price"] else t("price_not_set", lang)
+
+    await db.create_order(message.from_user.id, laptop_id, cust_name, phone, address)
+
+    # 1. Tugmani yaratamiz
+    from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="❌ O'chirish", callback_data=f"del_{message.from_user.id}")]
+    ])
+
+    await message.answer(
+        t("order_confirm", lang, name=cust_name, phone=phone, address=address,
+          laptop=laptop_name, price=laptop_price),
+        reply_markup=main_menu(lang, message.from_user.id),
+        parse_mode="HTML"
+    )
+
+    # 2. Adminlarga yuborish (tugma bilan)
+    for admin_id in ADMINS:
+        try:
+            await bot.send_message(
+                admin_id,
+                t("admin_new_order", "uz",
+                  name=cust_name, phone=phone, address=address,
+                  laptop=laptop_name, price=laptop_price,
+                  user_id=message.from_user.id),
+                parse_mode="HTML",
+                reply_markup=kb
+            )
+        except Exception:
+            pass
+    await state.clear()
+
+# 3. O'chirish tugmasi uchun handler
+@router.callback_query(F.data.startswith("del_"))
+async def cb_delete_order(call: CallbackQuery):
+    await call.message.edit_text("❌ Buyurtma o'chirildi.")
+    await call.answer("Buyurtma o'chirildi!", show_alert=True)
